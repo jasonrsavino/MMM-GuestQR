@@ -23,9 +23,13 @@ async function getJoinSvg ({ endpoint, fetchImpl = fetch, timeoutMs = 5000 }) {
 
 // One poller per helper: a repeated start (second browser) replaces the schedule, never adds one.
 // After a failure it retries after retryMs; after a success it waits refreshMs.
-function createPoller ({ fetchSvg, send, retryMs = 30000, schedule = setTimeout, cancel = clearTimeout }) {
+// Logs one line when fetching goes from working to failing (not on every retry), and never the
+// endpoint, the join URL or the code.
+function createPoller ({ fetchSvg, send, retryMs = 30000, schedule = setTimeout, cancel = clearTimeout,
+  warn = console.warn }) {
   let timer = null;
   let gen = 0;
+  let lastOk = true;
   const tick = async (cfg, myGen) => {
     let ok = false;
     try {
@@ -38,6 +42,10 @@ function createPoller ({ fetchSvg, send, retryMs = 30000, schedule = setTimeout,
       // never let a throwing fetch/send escape as an unhandled rejection
     }
     if (myGen !== gen) return;
+    if (!ok && lastOk) {
+      try { warn("MMM-GuestQR: no QR code from guest-door; retrying quietly"); } catch (e) { /* ignore */ }
+    }
+    lastOk = ok;
     const ms = Number(cfg.refreshMs) > 0 ? Number(cfg.refreshMs) : 3600000;
     timer = schedule(() => { tick(cfg, myGen).catch(() => {}); }, ok ? ms : retryMs);
   };

@@ -62,7 +62,7 @@ test("poller: failure sends NONE and retries after retryMs, then returns to refr
   const c = fakeClock(); const sent = [];
   let up = false;
   const p = createPoller({ fetchSvg: async () => (up ? { svg: "<svg/>" } : null), send: (n) => sent.push(n),
-    retryMs: 30000, schedule: c.schedule, cancel: c.cancel });
+    retryMs: 30000, schedule: c.schedule, cancel: c.cancel, warn: () => {} });
   await p.start({ endpoint: "x", refreshMs: 3600000 });
   assert.deepStrictEqual(sent, ["GUESTQR_NONE"]);
   assert.strictEqual(c.live()[0].ms, 30000);
@@ -75,7 +75,29 @@ test("poller: failure sends NONE and retries after retryMs, then returns to refr
 test("poller: throwing send does not reject and still reschedules", async () => {
   const c = fakeClock();
   const p = createPoller({ fetchSvg: async () => null, send: () => { throw new Error("x"); },
-    schedule: c.schedule, cancel: c.cancel });
+    schedule: c.schedule, cancel: c.cancel, warn: () => {} });
   await p.start({ endpoint: "x", refreshMs: 1000 });
   assert.strictEqual(c.live().length, 1);
+});
+test("poller: warns once per outage (ok -> failing), with no URL or code", async () => {
+  const c = fakeClock(); const warned = [];
+  const results = [null, null, { svg: "<svg/>" }, null, "throw", null];
+  const p = createPoller({
+    fetchSvg: async () => { const r = results.shift(); if (r === "throw") throw new Error("http://x/join?c=SECRET"); return r; },
+    send: () => {}, schedule: c.schedule, cancel: c.cancel, warn: (...a) => warned.push(a.join(" "))
+  });
+  const step = async () => { const h = c.live()[0]; h.live = false; h.fn(); await new Promise((r) => setImmediate(r)); };
+  await p.start({ endpoint: "http://127.0.0.1:8081/qr", refreshMs: 1000 });
+  assert.strictEqual(warned.length, 1); // first failure after start
+  await step(); // still failing: silent
+  assert.strictEqual(warned.length, 1);
+  await step(); // recovers
+  await step(); // fails again: one more warning
+  assert.strictEqual(warned.length, 2);
+  await step(); await step(); // still failing (throw, null): silent
+  assert.strictEqual(warned.length, 2);
+  for (const w of warned) {
+    assert.doesNotMatch(w, /http|127\.0\.0\.1|8081|join|SECRET|c=/);
+    assert.ok(!w.includes("\n"));
+  }
 });
