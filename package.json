@@ -1,0 +1,13 @@
+{
+  "name": "mmm-guestqr",
+  "version": "1.0.0",
+  "description": "MagicMirror module that shows a rotating guest-door join code as a QR",
+  "main": "MMM-GuestQR.js",
+  "scripts": {
+    "test": "node --test"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "qrcode": "^1.5.4"
+  }
+}
