@@ -21,22 +21,32 @@ async function getJoinSvg ({ endpoint, fetchImpl = fetch, timeoutMs = 5000 }) {
   }
 }
 
-// One poller per helper: a repeated start (second browser) replaces the timer, never adds one.
-function createPoller ({ fetchSvg, send }) {
+// One poller per helper: a repeated start (second browser) replaces the schedule, never adds one.
+// After a failure it retries after retryMs; after a success it waits refreshMs.
+function createPoller ({ fetchSvg, send, retryMs = 30000, schedule = setTimeout, cancel = clearTimeout }) {
   let timer = null;
-  const tick = async (cfg) => {
-    const r = await fetchSvg(cfg);
-    if (r) send("GUESTQR_SVG", { svg: r.svg });
-    else send("GUESTQR_NONE");
+  let gen = 0;
+  const tick = async (cfg, myGen) => {
+    let ok = false;
+    try {
+      const r = await fetchSvg(cfg);
+      ok = !!r;
+      if (myGen !== gen) return;
+      if (r) send("GUESTQR_SVG", { svg: r.svg });
+      else send("GUESTQR_NONE");
+    } catch (e) {
+      // never let a throwing fetch/send escape as an unhandled rejection
+    }
+    if (myGen !== gen) return;
+    const ms = Number(cfg.refreshMs) > 0 ? Number(cfg.refreshMs) : 3600000;
+    timer = schedule(() => { tick(cfg, myGen).catch(() => {}); }, ok ? ms : retryMs);
   };
   return {
-    async start (cfg) {
-      clearInterval(timer);
-      const ms = Number(cfg.refreshMs) > 0 ? Number(cfg.refreshMs) : 3600000;
-      timer = setInterval(() => tick(cfg), ms);
-      await tick(cfg);
+    start (cfg) {
+      cancel(timer);
+      return tick(cfg, ++gen);
     },
-    stop () { clearInterval(timer); timer = null; }
+    stop () { gen++; cancel(timer); timer = null; }
   };
 }
 

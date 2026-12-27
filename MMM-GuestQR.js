@@ -13,6 +13,7 @@ Module.register("MMM-GuestQR", {
   start () {
     this.wrapper = null;
     this.box = null;
+    this.pending = null; // latest payload that arrived before getDom()
     this.sendSocketNotification("GUESTQR_START", {
       endpoint: this.config.endpoint,
       refreshMs: this.config.refreshMs
@@ -35,11 +36,16 @@ Module.register("MMM-GuestQR", {
     w.appendChild(cap);
     this.wrapper = w;
     this.box = box;
+    if (this.pending) this.apply(this.pending.n, this.pending.p);
     return w;
   },
 
   socketNotificationReceived (n, p) {
-    if (!this.wrapper) return;
+    if (!this.wrapper) { this.pending = { n, p }; return; }
+    this.apply(n, p);
+  },
+
+  apply (n, p) {
     if (n === "GUESTQR_SVG" && p && typeof p.svg === "string") {
       // SVG is generated locally by the qrcode library from a validated http(s) URL.
       this.box.innerHTML = p.svg;

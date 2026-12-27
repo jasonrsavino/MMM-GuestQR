@@ -36,28 +36,46 @@ test("overlong url -> null", async () => {
   assert.strictEqual(await getJoinSvg({ endpoint: "x", fetchImpl: ok({ url }) }), null);
 });
 
-test("poller: fetches immediately, repeats, and a second start does not duplicate timers", async () => {
-  let fetches = 0; const sent = [];
-  const p = createPoller({
-    fetchSvg: async () => { fetches++; return { svg: "<svg/>" }; },
-    send: (n, pl) => sent.push([n, pl])
-  });
-  await p.start({ endpoint: "x", refreshMs: 30 });
-  await p.start({ endpoint: "x", refreshMs: 30 });
-  assert.strictEqual(fetches, 2); // one immediate per start
-  await new Promise((r) => setTimeout(r, 100));
-  p.stop();
-  const after = fetches;
-  await new Promise((r) => setTimeout(r, 80));
-  assert.strictEqual(fetches, after, "stopped");
-  // single timer: ~3 ticks in 100ms, a duplicate would give ~6
-  assert.ok(after - 2 <= 4, `ticks=${after - 2}`);
+function fakeClock () {
+  const q = [];
+  return {
+    q,
+    schedule: (fn, ms) => { const h = { fn, ms, live: true }; q.push(h); return h; },
+    cancel: (h) => { if (h) h.live = false; },
+    live: () => q.filter((h) => h.live)
+  };
+}
+
+test("poller: success schedules refreshMs; second start leaves a single live timer", async () => {
+  const c = fakeClock(); const sent = [];
+  const p = createPoller({ fetchSvg: async () => ({ svg: "<svg/>" }), send: (n, pl) => sent.push([n, pl]),
+    schedule: c.schedule, cancel: c.cancel });
+  await p.start({ endpoint: "x", refreshMs: 5000 });
+  await p.start({ endpoint: "x", refreshMs: 5000 });
+  assert.strictEqual(c.live().length, 1);
+  assert.strictEqual(c.live()[0].ms, 5000);
   assert.deepStrictEqual(sent[0], ["GUESTQR_SVG", { svg: "<svg/>" }]);
-});
-test("poller: null result sends GUESTQR_NONE", async () => {
-  const sent = [];
-  const p = createPoller({ fetchSvg: async () => null, send: (n) => sent.push(n) });
-  await p.start({ endpoint: "x", refreshMs: 100000 });
   p.stop();
+  assert.strictEqual(c.live().length, 0);
+});
+test("poller: failure sends NONE and retries after retryMs, then returns to refreshMs", async () => {
+  const c = fakeClock(); const sent = [];
+  let up = false;
+  const p = createPoller({ fetchSvg: async () => (up ? { svg: "<svg/>" } : null), send: (n) => sent.push(n),
+    retryMs: 30000, schedule: c.schedule, cancel: c.cancel });
+  await p.start({ endpoint: "x", refreshMs: 3600000 });
   assert.deepStrictEqual(sent, ["GUESTQR_NONE"]);
+  assert.strictEqual(c.live()[0].ms, 30000);
+  up = true;
+  const h = c.live()[0]; h.live = false; h.fn();
+  await new Promise((r) => setImmediate(r));
+  assert.deepStrictEqual(sent, ["GUESTQR_NONE", "GUESTQR_SVG"]);
+  assert.strictEqual(c.live()[0].ms, 3600000);
+});
+test("poller: throwing send does not reject and still reschedules", async () => {
+  const c = fakeClock();
+  const p = createPoller({ fetchSvg: async () => null, send: () => { throw new Error("x"); },
+    schedule: c.schedule, cancel: c.cancel });
+  await p.start({ endpoint: "x", refreshMs: 1000 });
+  assert.strictEqual(c.live().length, 1);
 });

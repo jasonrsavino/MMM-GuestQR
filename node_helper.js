@@ -12,6 +12,6 @@ module.exports = NodeHelper.create({
 
   socketNotificationReceived (n, cfg) {
     if (n !== "GUESTQR_START" || !cfg || typeof cfg.endpoint !== "string") return;
-    this.poller.start(cfg); // replaces any running timer; fetches now so a new client gets a code
+    this.poller.start(cfg).catch(() => {}); // replaces any running timer; fetches now so a new client gets a code
   }
 });
